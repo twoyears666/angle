@@ -46,8 +46,11 @@ constexpr std::array<IOSurfaceFormatInfo, 9> kIOSurfaceFormats = {{
     {GL_RED,      GL_UNSIGNED_SHORT,               2, GL_R16_EXT},
     {GL_RG,       GL_UNSIGNED_BYTE,                2, GL_RG8},
     {GL_RG,       GL_UNSIGNED_SHORT,               4, GL_RG16_EXT},
-    {GL_RGB,      GL_UNSIGNED_BYTE,                4, GL_RGBX8_ANGLE},
+    // GL_RGB has no alpha channel and the byte order depends on the IOSurface; GL_NONE here means
+    // "resolved at runtime by GetNativeSizedInternalFormat".
+    {GL_RGB,      GL_UNSIGNED_BYTE,                4, GL_NONE},
     {GL_BGRA_EXT, GL_UNSIGNED_BYTE,                4, GL_BGRA8_EXT},
+    {GL_RGBA,     GL_UNSIGNED_BYTE,                4, GL_RGBA8},
     {GL_RGB10_A2, GL_UNSIGNED_INT_2_10_10_10_REV,  4, GL_BGR10_A2_ANGLEX},
     {GL_RGBA,     GL_HALF_FLOAT,                   8, GL_RGBA16F},
 }};
@@ -64,6 +67,28 @@ int FindIOSurfaceFormatIndex(GLenum internalFormat, GLenum type)
         }
     }
     return -1;
+}
+
+// GL_RGB storage carries an unused fourth byte whose byte order is defined by the IOSurface's own
+// pixel format.  iOS surfaces are normally 'BGRA', while macOS surfaces may be 'RGBA'; picking the
+// wrong one swaps red and blue.  WindowSurfaceMtl resolves this the same way.
+GLenum GetNativeSizedInternalFormat(const IOSurfaceFormatInfo &formatInfo, IOSurfaceRef ioSurface)
+{
+    if (formatInfo.internalFormat != GL_RGB)
+    {
+        return formatInfo.nativeSizedInternalFormat;
+    }
+
+    switch (IOSurfaceGetPixelFormat(ioSurface))
+    {
+        case 'BGRA':
+            return GL_BGRX8_ANGLEX;
+        case 'RGBA':
+            return GL_RGBX8_ANGLE;
+        default:
+            // Unknown pixel format: BGRA is the platform default and the least surprising choice.
+            return GL_BGRX8_ANGLEX;
+    }
 }
 
 }  // anonymous namespace
@@ -119,8 +144,8 @@ angle::Result IOSurfaceSurfaceVkMac::initializeImpl(ThreadSafeDisplayVk *display
     }
     ANGLE_VK_CHECK(displayVk, samples == 1, VK_ERROR_INITIALIZATION_FAILED);
 
-    const vk::Format &format =
-        renderer->getFormat(kIOSurfaceFormats[mFormatIndex].nativeSizedInternalFormat);
+    const vk::Format &format = renderer->getFormat(
+        GetNativeSizedInternalFormat(kIOSurfaceFormats[mFormatIndex], mIOSurface));
 
     // Swiftshader will use the raw pointer to the buffer referenced by the IOSurfaceRef
     ANGLE_TRY(mColorAttachment.initialize(displayVk, mWidth, mHeight, format, samples,
@@ -183,10 +208,10 @@ egl::Error IOSurfaceSurfaceVkMac::bindTexImage(const gl::Context *context,
 
     void *source = IOSurfaceGetBaseAddressOfPlane(mIOSurface, mPlane);
 
-    const gl::InternalFormat &internalFormatInfo =
-        gl::GetSizedInternalFormatInfo(kIOSurfaceFormats[mFormatIndex].nativeSizedInternalFormat);
-    const vk::Format &format =
-        renderer->getFormat(kIOSurfaceFormats[mFormatIndex].nativeSizedInternalFormat);
+    const gl::InternalFormat &internalFormatInfo = gl::GetSizedInternalFormatInfo(
+        GetNativeSizedInternalFormat(kIOSurfaceFormats[mFormatIndex], mIOSurface));
+    const vk::Format &format = renderer->getFormat(
+        GetNativeSizedInternalFormat(kIOSurfaceFormats[mFormatIndex], mIOSurface));
 
     GLuint inputRowPitch   = 0;
     GLuint inputDepthPitch = 0;
@@ -227,8 +252,9 @@ egl::Error IOSurfaceSurfaceVkMac::releaseTexImage(const gl::Context *context, EG
 
     gl::Rectangle bounds(0, 0, mWidth, mHeight);
 
-    const angle::Format &dstFormat = angle::Format::Get(angle::Format::InternalFormatToID(
-        kIOSurfaceFormats[mFormatIndex].nativeSizedInternalFormat));
+    const angle::Format &dstFormat =
+        angle::Format::Get(angle::Format::InternalFormatToID(GetNativeSizedInternalFormat(
+            kIOSurfaceFormats[mFormatIndex], mIOSurface)));
 
     IOSurfaceLock(mIOSurface, 0, nullptr);
 

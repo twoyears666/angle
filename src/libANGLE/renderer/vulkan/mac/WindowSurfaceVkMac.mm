@@ -90,6 +90,10 @@ angle::Result WindowSurfaceVkMac::createSurfaceVk(vk::ErrorContext *context)
     }
 
     mMetalLayer.device          = mMetalDevice;
+    // MoltenVK derives the swapchain format from the layer's pixel format.  Every config generated
+    // by DisplayVkMac stores color in BGRA order, so pin the layer to BGRA8 to keep the EGL config
+    // and the swapchain in agreement (the Metal backend does the same).
+    mMetalLayer.pixelFormat     = MTLPixelFormatBGRA8Unorm;
     mMetalLayer.framebufferOnly = NO;  // Required for blits and readbacks.
 #if TARGET_OS_OSX
     // Autoresizing masks are only available on macOS.  On iOS the layer's frame is managed by

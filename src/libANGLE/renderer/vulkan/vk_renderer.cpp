@@ -4774,6 +4774,16 @@ angle::Result Renderer::enableDeviceExtensions(vk::ErrorContext *context,
         mEnabledDeviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
 
+    // Vulkan requires a portability implementation's VK_KHR_portability_subset to be enabled when
+    // the extension is advertised (VUID-VkDeviceCreateInfo-pProperties-04451), otherwise the
+    // validation layers report an error on every device creation.  MoltenVK advertises it.  The
+    // name is spelled out because the header guards it behind VK_ENABLE_BETA_EXTENSIONS.
+    constexpr char kPortabilitySubsetExtensionName[] = "VK_KHR_portability_subset";
+    if (ExtensionFound(kPortabilitySubsetExtensionName, deviceExtensionNames))
+    {
+        mEnabledDeviceExtensions.push_back(kPortabilitySubsetExtensionName);
+    }
+
     // Query extensions and their features.
     queryDeviceExtensionFeatures(deviceExtensionNames);
 
